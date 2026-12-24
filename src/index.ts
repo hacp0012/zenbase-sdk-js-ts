@@ -4,6 +4,7 @@ import { CollectionQueryBuilder, DatabaseModule, ZenbaseBlob } from './modules/d
 import { FunctionsModule } from './modules/functions.js';
 import { PushModule } from './modules/push.js';
 import { RealtimeChannel, RealtimeModule } from './modules/realtime.js';
+import { SmsModule } from './modules/sms.js';
 import { StorageModule } from './modules/storage.js';
 import type { ZenbaseConfig } from './types/index.js';
 
@@ -16,12 +17,14 @@ export class Zenbase {
     public readonly functions: FunctionsModule;
     public readonly realtime: RealtimeModule;
     public readonly push: PushModule;
+    public readonly sms: SmsModule;
     public readonly blob = ZenbaseBlob;
 
     constructor(config: ZenbaseConfig) {
         this.http = new HttpClient(config);
         this.realtime = new RealtimeModule(this.http, config.webSocket);
         this.push = new PushModule(this.http, this.realtime);
+        this.sms = new SmsModule(this.http);
         this.database = new DatabaseModule(this.http, this.realtime);
         this.storage = new StorageModule(this.http);
         this.auth = new AuthModule(this.http);
@@ -71,6 +74,7 @@ export {
     PushModule,
     RealtimeChannel,
     RealtimeModule,
+    SmsModule,
     StorageModule,
     ZenbaseBlob,
 };

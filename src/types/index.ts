@@ -93,8 +93,11 @@ export interface ZenbaseCollectionSummary {
 
 export interface ZenbaseUser {
     id: string;
-    email: string;
-    auth_method: 'password' | 'otp' | string;
+    name?: string | null;
+    email: string | null;
+    phone?: string | null;
+    phone_verified_at?: string | null;
+    auth_method: 'password' | 'otp' | 'otp_sms' | string;
     is_blocked: boolean;
     created_at: string;
     updated_at?: string;
@@ -131,6 +134,28 @@ export interface ZenbaseOtpDispatchResult {
     data: {
         email: string;
         expires_at: string;
+    } | null;
+    error: string | null;
+}
+
+export interface ZenbaseSmsOtpDispatchResult {
+    phone: string | null;
+    expires_at: string | null;
+    code_length: number | null;
+    resend_after_seconds: number | null;
+    sender_id: string | null;
+    encoding: 'GSM-7' | 'UCS-2' | null;
+    segments: number | null;
+    credits_charged: number | null;
+    data: {
+        phone: string;
+        expires_at: string;
+        code_length: number;
+        resend_after_seconds: number;
+        sender_id: string;
+        encoding: 'GSM-7' | 'UCS-2';
+        segments: number;
+        credits_charged: number;
     } | null;
     error: string | null;
 }
@@ -447,4 +472,86 @@ export interface ZenbasePushSendReport {
     queued: number;
     failed: number;
     pruned_devices: number;
+}
+
+export interface ZenbaseSmsTarget {
+    phone?: string;
+    phones?: string[];
+    user_id?: string;
+    user_ids?: string[];
+    all_users?: boolean;
+}
+
+export interface ZenbaseSmsSendOptions {
+    to: ZenbaseSmsTarget;
+    message: string;
+    purpose?: 'transactional' | 'marketing';
+    auto_sanitize_gsm?: boolean;
+    allow_multi_segment?: boolean;
+    campaign_name?: string;
+    scheduled_at?: string;
+}
+
+export interface ZenbaseSmsSendReport {
+    queued: boolean;
+    sender_id?: string;
+    purpose?: 'transactional' | 'marketing' | string;
+    sms_type?: string;
+    targeted?: number;
+    sent?: number;
+    failed?: number;
+    skipped?: number;
+    credits_charged?: number;
+    results?: Array<{
+        phone: string;
+        status: string;
+        encoding: string;
+        segments: number;
+        credits_charged: number;
+        error: string | null;
+    }>;
+    campaign?: ZenbaseSmsCampaign;
+}
+
+export interface ZenbaseSmsCampaignOptions {
+    name: string;
+    to: ZenbaseSmsTarget;
+    message: string;
+    purpose?: 'transactional' | 'marketing';
+    auto_sanitize_gsm?: boolean;
+    allow_multi_segment?: boolean;
+    scheduled_at?: string;
+    dry_run?: boolean;
+}
+
+export interface ZenbaseSmsCampaign {
+    id: string;
+    app_id: string;
+    name: string;
+    purpose: 'transactional' | 'marketing' | string;
+    sms_type: string;
+    sender_id: string;
+    message_template: string;
+    auto_sanitize_gsm: boolean;
+    allow_multi_segment: boolean;
+    status: string;
+    recipients_count: number;
+    sent_count: number;
+    failed_count: number;
+    skipped_count: number;
+    credits_charged: number;
+    credits_refunded: number;
+    scheduled_at: string | null;
+    started_at: string | null;
+    completed_at: string | null;
+    cancelled_at: string | null;
+    error_message: string | null;
+    created_at: string | null;
+}
+
+export interface ZenbaseSmsSuppression {
+    id: string;
+    phone: string;
+    reason: string | null;
+    created_at: string | null;
 }

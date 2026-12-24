@@ -9,6 +9,7 @@ import type {
     ZenbaseResetPasswordParams,
     ZenbaseResetPasswordResult,
     ZenbaseResponse,
+    ZenbaseSmsOtpDispatchResult,
     ZenbaseUser,
     ZenbaseVerifyPasswordResetParams,
     ZenbaseVerifyPasswordResetResult,
@@ -111,6 +112,72 @@ export class AuthModule {
             '/auth/otp/verify',
             {
                 body: { email, code },
+            },
+        );
+
+        if (response.data?.token) {
+            this.http.setUserToken(response.data.token);
+            this.currentUser = response.data.user;
+            this.emit('SIGNED_IN');
+        }
+
+        return {
+            user: response.data?.user ?? null,
+            token: response.data?.token ?? null,
+            data: response.data,
+            error: response.error,
+        };
+    }
+
+    /**
+     * Génère et envoie un code OTP par SMS au numéro de téléphone indiqué.
+     */
+    public async sendSmsOtp(
+        phone: string,
+        name?: string,
+    ): Promise<ZenbaseSmsOtpDispatchResult> {
+        const body: Record<string, unknown> = { phone };
+        if (name && name.trim() !== '') {
+            body.name = name.trim();
+        }
+
+        const response = await this.http.request<{
+            phone: string;
+            expires_at: string;
+            code_length: number;
+            resend_after_seconds: number;
+            sender_id: string;
+            encoding: 'GSM-7' | 'UCS-2';
+            segments: number;
+            credits_charged: number;
+        }>('POST', '/auth/sms/send', { body });
+
+        return {
+            phone: response.data?.phone ?? null,
+            expires_at: response.data?.expires_at ?? null,
+            code_length: response.data?.code_length ?? null,
+            resend_after_seconds: response.data?.resend_after_seconds ?? null,
+            sender_id: response.data?.sender_id ?? null,
+            encoding: response.data?.encoding ?? null,
+            segments: response.data?.segments ?? null,
+            credits_charged: response.data?.credits_charged ?? null,
+            data: response.data,
+            error: response.error,
+        };
+    }
+
+    /**
+     * Vérifie le code OTP reçu par SMS et ouvre une session authentifiée.
+     */
+    public async verifySmsOtp(
+        phone: string,
+        code: string,
+    ): Promise<ZenbaseAuthSession> {
+        const response = await this.http.request<{ user: ZenbaseUser; token: string }>(
+            'POST',
+            '/auth/sms/verify',
+            {
+                body: { phone, code },
             },
         );
 
