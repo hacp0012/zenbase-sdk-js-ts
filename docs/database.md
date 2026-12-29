@@ -1,231 +1,317 @@
-# Base de données NoSQL — `@hacp0012/zenbase-sdk`
+# Base de Données NoSQL, Relations, Agrégations & Transactions (`zb.collection` / `zb.database`)
 
-Chaque application Zenbase dispose de sa propre base de données **SQLite isolée** propulsée par l'extension **JSON1**. Vous manipulez des collections et des documents JSON sans créer de tables SQL au préalable via `zb.collection(name)` ou `zb.database`.
-
-> Voir aussi : [Démarrage & Initialisation](./getting-started.md) · [Référence API `DatabaseModule` & `CollectionQueryBuilder`](./reference.md).
+Chaque application Zenbase dispose de sa propre base de données **SQLite isolée** exploitant les fonctions natives **JSON1**. Les collections sont prêtes à l'emploi sans migration, tout en vous offrant les garanties d'une base structurée dès que votre projet grandit : **schémas typés**, **relations `reference` vérifiées**, **index SQLite JSON1 (`indexed: true`)**, **hydratation `expand`**, **agrégations serveur** (`sum`, `avg`, `min`, `max`, `count`, `groupBy`) et **transactions atomiques multi-collections** (`batch` / `transaction`).
 
 ---
 
-## 1. Créer un document (`create`)
-
-Dès que vous insérez un document dans une collection, celle-ci est créée automatiquement si elle n'existe pas encore :
+## 1. Créer, Lire, Mettre à jour et Supprimer (CRUD)
 
 ```typescript
 interface Product {
   name: string;
   price: number;
+  category: string;
   inStock: boolean;
   tags?: string[];
 }
 
-const { data: product, error } = await zb.collection<Product>('products').create({
-  name: 'Casque Bluetooth Pro',
-  price: 79.99,
+// 1. Créer un document (la collection est créée automatiquement si elle n'existe pas)
+const { data: created, error } = await zb.collection<Product>('products').create({
+  name: 'Clavier Mécanique Zen',
+  price: 129.9,
+  category: 'hardware',
   inStock: true,
-  tags: ['audio', 'wireless'],
+  tags: ['usb-c', 'rgb'],
 });
 
-console.log(product?.id); // UUID généré automatiquement
+// 2. Récupérer par UUID
+const { data: product } = await zb.collection<Product>('products').find(created!.id);
+
+// 3. Mise à jour partielle (PATCH : fusionne les champs)
+const { data: updated } = await zb.collection<Product>('products').update(created!.id, {
+  price: 119.9,
+});
+
+// 4. Remplacement intégral (PUT/PATCH avec replace=true)
+await zb.collection<Product>('products').replace(created!.id, {
+  name: 'Clavier Mécanique Zen v2',
+  price: 139.9,
+  category: 'hardware',
+  inStock: true,
+});
+
+// 5. Upsert (met à jour si l'ID existe, crée sinon)
+await zb.collection<Product>('products').upsert('prod-clavier-01', {
+  name: 'Clavier Mécanique Zen v2',
+  price: 139.9,
+  category: 'hardware',
+  inStock: true,
+});
+
+// 6. Supprimer
+await zb.collection('products').delete(created!.id);
 ```
 
 ---
 
-## 2. Interroger et filtrer des documents (`where`, `orderBy`, `limit`, `get`)
-
-Le constructeur de requêtes traduit automatiquement vos filtres en expressions SQLite `json_extract` sécurisées :
+## 2. Filtres avancés, Tri, Comptage et Pagination
 
 ```typescript
-// Syntaxe directe (retourne un tableau enrichi contenant aussi { data, error })
-const products = await zb
+// Filtrage chaîné + tri + pagination
+const { data: products, error } = await zb
   .collection<Product>('products')
   .where('inStock', '==', true)
-  .where('price', '<=', 150)
+  .where('price', '<=', 200)
+  .whereIn('category', ['hardware', 'accessories'])
+  .whereContains('name', 'Clavier')
   .orderBy('price', 'asc')
   .limit(20)
+  .offset(0)
   .get();
 
-for (const item of products) {
-  console.log(item.id, item.name, item.price);
-}
-
-// Ou par déstructuration { data, error }
-const { data, error } = await zb
-  .collection<Product>('products')
-  .where('name', 'contains', 'Casque')
-  .get();
-```
-
-> **Note de compatibilité :** La syntaxe alternative `await zb.database.from('products').select()` est également supportée.
-
-### Opérateurs de filtrage supportés dans `.where()`
-
-| Opérateur | Description | Exemple |
-| :--- | :--- | :--- |
-| `'=='` ou `'='` | Égalité stricte | `.where('inStock', '==', true)` |
-| `'!='` ou `'<>'` | Différent de | `.where('status', '!=', 'archived')` |
-| `'>'`, `'>='`, `'<'`, `'<='` | Comparaisons numériques ou dates | `.where('price', '>', 50)` |
-| `'contains'` ou `'like'` | Recherche de sous-chaîne | `.where('title', 'contains', 'Zenbase')` |
-| `'in'` | Valeur comprise dans un tableau | `.where('category', 'in', ['tech', 'audio'])` |
-
----
-
-## 3. Récupérer un document par son ID (`find`)
-
-```typescript
-const { data: item, error } = await zb
-  .collection<Product>('products')
-  .find('550e8400-e29b-41d4-a716-446655440000');
-```
-
----
-
-## 4. Mettre à jour, remplacer ou faire un Upsert (`update`, `replace`, `upsert`)
-
-Par défaut, `update` fusionne (`merge`) les champs fournis avec le document JSON existant. Utilisez `replace` pour remplacer l'intégralité du document JSON, ou `upsert` pour mettre à jour un document existant et le créer automatiquement s'il n'existe pas encore :
-
-```typescript
-// Fusion partielle (met uniquement à jour le prix et inStock)
-const { data: updated, error } = await zb
-  .collection<Product>('products')
-  .update(product.id, {
-    price: 69.99,
-    inStock: false,
-  });
-
-// Remplacement complet du document JSON
-await zb.collection<Product>('products').replace(product.id, {
-  name: 'Casque Bluetooth Pro v2',
-  price: 89.99,
-  inStock: true,
-});
-
-// Upsert : met à jour le document 'featured-product' ou le crée s'il n'existe pas
-await zb.collection<Product>('products').upsert('featured-product', {
-  name: 'Offre Spéciale',
-  price: 49.99,
-  inStock: true,
-});
-```
-
----
-
-## 5. Raccourcis de requêtes et pagination (`first`, `count`, `exists`, `paginate`)
-
-```typescript
-// Récupérer uniquement le premier document correspondant
+// Premier élément uniquement
 const { data: cheapest } = await zb
   .collection<Product>('products')
   .where('inStock', '==', true)
   .orderBy('price', 'asc')
   .first();
 
-// Compter les documents côté serveur sans les télécharger
-const { data: inStockCount } = await zb
-  .collection('products')
-  .whereIn('category', ['audio', 'tech'])
-  .whereContains('name', 'Casque')
-  .count();
-
-// Vérifier l'existence d'un document (par ID ou selon les filtres)
-const { data: hasFeatured } = await zb.collection('products').exists('featured-product');
+// Comptage & existence sans transférer les documents
+const { data: count } = await zb.collection('products').where('inStock', '==', true).count();
+const { data: hasAny } = await zb.collection('products').where('category', '==', 'hardware').exists();
+const { data: existsById } = await zb.collection('products').exists('prod-clavier-01');
 
 // Pagination serveur complète avec recherche plein-texte
-const { data: page1 } = await zb.collection<Product>('products').paginate({
+const { data: page } = await zb.collection<Product>('products').paginate({
   page: 1,
-  perPage: 20,
-  search: 'Bluetooth',
+  perPage: 25,
+  search: 'Clavier',
   orderBy: 'created_at',
   direction: 'desc',
 });
-
-console.log(page1?.items, page1?.total, page1?.last_page);
+// page = { items, total, page, per_page, last_page }
 ```
+
+### Opérateurs acceptés dans `.where()`
+
+`'=='`, `'='`, `'!='`, `'<>'`, `'>'`, `'>='`, `'<'`, `'<='`, `'contains'`, `'like'`, `'in'` (plus la forme courte à 2 arguments `where('inStock', true)`). Les chemins JSON imbriqués (`where('meta.vendor', '==', 'Zen')`) sont supportés nativement.
 
 ---
 
-## 6. Supprimer un document (`delete`)
+## 3. Schémas typés, Relations (`reference`) & Index SQLite (`indexed`)
+
+Vous pouvez activer un schéma optionnel sur n'importe quelle collection via `setSchema()` ou `createCollection()` (ou visuellement dans le Dashboard via le **Table Editor** et le **Visualiseur de Schéma**).
+
+Types supportés : `'string'`, `'number'`, `'boolean'`, `'object'`, `'array'`, `'blob'`, **`'reference'`**.
+
+- **`type: 'reference'`** avec **`target_collection`**: crée une relation typée vers une autre collection (ex. `'customers'`) ou vers **`'_users'`** (la table `auth_users` de votre application). Zenbase vérifie automatiquement l'existence de l'UUID cible à chaque écriture (HTTP `422` en cas de référence invalide).
+- **`indexed: true`**: crée automatiquement un **index d'expression partiel SQLite** sur ce champ (`string`, `number`, `boolean`, `reference`) pour accélérer vos filtres `.where()`, tris `.orderBy()`, jointures `.expand()` et `.groupBy()`.
+- **`strict: true`**: rejette tout champ inconnu non déclaré dans `fields`.
 
 ```typescript
-const { data, error } = await zb
-  .collection('products')
-  .delete(product.id);
-```
-
----
-
-## 7. Gérer les collections (`createCollection`, `listCollections`, `deleteCollection`)
-
-```typescript
-// Créer explicitement une collection (avec schéma optionnel)
-await zb.database.createCollection('products', {
-  strict: false,
-  fields: [{ name: 'name', type: 'string', required: true }],
-});
-
-// Lister toutes les collections de l'application
-const { data: collections } = await zb.database.listCollections();
-// [{ name: 'products', count: 12, schema: { ... }, created_at: '...' }, ...]
-
-// Supprimer définitivement une collection et ses documents
-await zb.database.deleteCollection('old_logs');
-
-// Ou directement depuis le constructeur de collection :
-await zb.collection('old_logs').deleteCollection();
-```
-
----
-
-## 8. Définir un schéma optionnel (`setSchema`, `getSchema`)
-
-Par défaut, les collections Zenbase sont **Schema-less**. Vous pouvez toutefois définir un schéma de validation (strict ou flexible) sur une collection avec les types `string`, `number`, `boolean`, `object`, `array` et `blob` :
-
-```typescript
-// Définir un schéma sur la collection 'products'
-await zb.collection('products').setSchema({
-  strict: true, // Rejette tout champ non déclaré dans le schéma
+// Côté serveur Node.js (zb_sec_...)
+await zbAdmin.database.createCollection('orders', {
+  strict: true,
   fields: [
-    { name: 'name', type: 'string', required: true, description: 'Nom du produit' },
-    { name: 'price', type: 'number', required: true },
-    { name: 'inStock', type: 'boolean', required: false, default: true },
-    { name: 'thumbnail', type: 'blob', required: false },
+    {
+      name: 'customer_id',
+      type: 'reference',
+      target_collection: 'customers',
+      required: true,
+      indexed: true,
+    },
+    {
+      name: 'author_id',
+      type: 'reference',
+      target_collection: '_users',
+      required: true,
+      indexed: true,
+    },
+    { name: 'status', type: 'string', required: true, indexed: true, default: 'pending' },
+    { name: 'total', type: 'number', required: true },
   ],
 });
 
-// Récupérer le schéma actif
-const { data: schemaInfo } = await zb.collection('products').getSchema();
-
-// Supprimer le schéma (revenir en mode Schema-less)
-await zb.collection('products').setSchema(null);
+// Consulter ou retirer un schéma
+const { data: schemaRes } = await zbAdmin.collection('orders').getSchema();
+// await zbAdmin.collection('orders').setSchema(null); // Retour au mode schema-less
 ```
 
 ---
 
-## 9. Données binaires BLOB dans la base JSON (`ZenbaseBlob`)
+## 4. Hydratation Relationnelle (`.expand()`)
 
-La base NoSQL JSON de Zenbase supporte nativement le format **BLOB** directement au sein de vos documents JSON via l'utilitaire `ZenbaseBlob` (`zb.blob`) :
+Évitez les requêtes N+1 côté client : utilisez `.expand(...)` sur `.get()`, `.first()`, `.find()` ou `.paginate()` pour hydrater automatiquement les champs `reference` dans `document.expand`, jusqu'à **2 niveaux de profondeur** (`customer_id.company_id`).
 
 ```typescript
-import { Zenbase, ZenbaseBlob } from '@hacp0012/zenbase-sdk';
+// Hydrate customer_id (niveau 1), customer_id.company_id (niveau 2) et author_id (_users)
+const { data: orders } = await zb
+  .collection('orders')
+  .where('status', '==', 'paid')
+  .expand('customer_id', 'customer_id.company_id', 'author_id')
+  .orderBy('created_at', 'desc')
+  .limit(20)
+  .get();
 
-// 1. Créer un champ BLOB à partir d'un Uint8Array, texte ou Base64
-const avatarBlob = ZenbaseBlob.fromUint8Array(
-  new Uint8Array([137, 80, 78, 71]),
-  'image/png',
-  'avatar.png'
-);
+for (const order of orders ?? []) {
+  const customer = order.expand?.customer_id as Record<string, any> | null;
+  const company = customer?.expand?.company_id as Record<string, any> | null;
+  const author = order.expand?.author_id as Record<string, any> | null;
+  console.log(order.id, customer?.name, company?.name, author?.email);
+}
 
-// Ou depuis un fichier navigateur (File / Blob) :
-// const avatarBlob = await ZenbaseBlob.fromBlob(fileInput.files[0]);
+// Sur find() et paginate()
+const { data: order } = await zb
+  .collection('orders')
+  .find('ord_uuid', { expand: ['customer_id', 'author_id'] });
 
-// 2. Insérer le document contenant le BLOB dans la collection
-const doc = await zb.collection('profiles').create({
-  username: 'marie_curie',
-  avatar: avatarBlob,
+const { data: page } = await zb.collection('orders').paginate({
+  page: 1,
+  perPage: 20,
+  expand: 'customer_id',
 });
+```
 
-// 3. Lire et décoder le BLOB
-if (ZenbaseBlob.isBlob(doc.avatar)) {
-  const bytes = ZenbaseBlob.toUint8Array(doc.avatar);
-  const dataUrl = ZenbaseBlob.toDataUrl(doc.avatar); // 'data:image/png;base64,...'
+> **Sécurité intégrée :** avec une clé publique `zb_pub_...`, Zenbase applique les **règles RLS `read`** de chaque collection cible avant d'hydrater (les enregistrements non autorisés retournent `null`). Les références vers `_users` n'exposent jamais `password_hash` ni les jetons de session.
+
+---
+
+## 5. Agrégations Serveur SQLite JSON1 (`groupBy`, `aggregate`, `sum`, `avg`, `min`, `max`)
+
+Calculez des tableaux de bord, KPIs et totaux directement côté serveur SQLite sans télécharger tous les documents en mémoire :
+
+```typescript
+// 1. Raccourcis scalaires
+const { data: revenue } = await zb
+  .collection('orders')
+  .where('status', '==', 'paid')
+  .sum('total');
+
+const { data: avgOrder } = await zb.collection('orders').where('status', '==', 'paid').avg('total');
+const { data: minPrice } = await zb.collection('products').min<number>('price');
+const { data: maxPrice } = await zb.collection('products').max<number>('price');
+
+// 2. Agrégation multi-métriques globale
+const { data: summary } = await zb
+  .collection('orders')
+  .where('status', '==', 'paid')
+  .aggregate({
+    orders_count: 'count',
+    total_revenue: 'sum:total',
+    avg_ticket: { fn: 'avg', field: 'total' },
+    biggest_order: 'max:total',
+  });
+console.log(summary?.result);
+
+// 3. Agrégation groupée (jusqu'à 3 champs dans groupBy)
+const { data: breakdown } = await zb
+  .collection('orders')
+  .where('status', '==', 'paid')
+  .groupBy('status', 'country')
+  .orderBy('revenue', 'desc')
+  .limit(10)
+  .aggregate({
+    count: 'count',
+    revenue: 'sum:total',
+    average: 'avg:total',
+  });
+
+for (const row of breakdown?.groups ?? []) {
+  console.log(row.group.country, row.metrics.revenue, row.metrics.count);
 }
 ```
+
+---
+
+## 6. Transactions Atomiques Multi-Collections (`batch` / `transaction`)
+
+Exécutez jusqu'à **100 opérations** (`create`, `update`, `upsert`, `delete`) à travers plusieurs collections dans une unique transaction SQLite. En cas d'erreur (validation de schéma, référence introuvable ou règle RLS refusée), **toutes les opérations sont annulées** (`ROLLBACK`).
+
+```typescript
+const { data, error } = await zb.database.transaction([
+  {
+    op: 'create',
+    collection: 'orders',
+    id: 'ord_2026_001',
+    data: { customer_id: 'cust_42', total: 199.9, status: 'confirmed' },
+  },
+  {
+    op: 'create',
+    collection: 'order_items',
+    data: { order_id: 'ord_2026_001', product_id: 'prod_1', qty: 1, price: 199.9 },
+  },
+  {
+    op: 'update',
+    collection: 'products',
+    id: 'prod_1',
+    data: { stock: 9 },
+  },
+  {
+    op: 'delete',
+    collection: 'cart_items',
+    id: 'cart_item_1',
+  },
+]);
+
+if (error) {
+  console.error('Transaction annulée (rollback complet) :', error);
+} else {
+  console.log(`Committed: ${data?.committed}, opérations: ${data?.count}`);
+}
+```
+
+---
+
+## 7. Abonnement Temps Réel sur une Collection (`.subscribe()`)
+
+Écoutez les créations, mises à jour et suppressions en temps réel avec les filtres `.where(...)` déjà chaînés :
+
+```typescript
+const unsubscribe = await zb
+  .collection('orders')
+  .where('status', '==', 'pending')
+  .subscribe((event) => {
+    console.log(event.event, event.record_id, event.record);
+  });
+
+// Plus tard, pour couper l'écoute :
+unsubscribe();
+```
+
+---
+
+## 8. Champs Binaires `ZenbaseBlob`
+
+Pour stocker de petits contenus binaires (signatures, miniatures, certificats) directement dans un document JSON :
+
+```typescript
+import { ZenbaseBlob } from '@hacp0012/zenbase-sdk';
+
+const signatureBlob = ZenbaseBlob.fromText('Signature client #42', 'text/plain', 'sig.txt');
+
+const { data: doc } = await zb.collection('contracts').create({
+  client: 'Alice',
+  signature: signatureBlob,
+});
+
+if (doc && ZenbaseBlob.isBlob(doc.signature)) {
+  console.log('Contenu décodé :', ZenbaseBlob.toText(doc.signature));
+  console.log('Data URL :', ZenbaseBlob.toDataUrl(doc.signature));
+}
+```
+
+---
+
+## 9. Gestion des Collections
+
+```typescript
+// Lister toutes les collections et leur schéma
+const { data: collections } = await zb.database.listCollections();
+
+// Supprimer une collection entière (zb_sec_...)
+await zbAdmin.database.deleteCollection('temporary_imports');
+// ou
+await zbAdmin.collection('temporary_imports').deleteCollection();
+```
+
+> Pour la liste complète des signatures, options et types TypeScript, consultez la **[Référence API Complète](./reference.md)**.

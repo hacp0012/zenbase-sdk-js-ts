@@ -59,6 +59,7 @@ export type ZenbaseDocument<T = Record<string, unknown>> = T & {
     id: string;
     collection: string;
     data: T;
+    expand?: Record<string, ZenbaseDocument | Record<string, unknown> | null>;
     created_at: string;
     updated_at: string;
 };
@@ -82,6 +83,71 @@ export interface ZenbasePaginateOptions {
     search?: string;
     orderBy?: string;
     direction?: 'asc' | 'desc';
+    /** Relations `reference` à hydrater (ex: `'customer_id,user_id'` ou `['customer_id.company_id']`). */
+    expand?: string | string[];
+}
+
+export type ZenbaseAggregateFunction = 'count' | 'sum' | 'avg' | 'min' | 'max';
+
+export type ZenbaseAggregateMetricSpec =
+    | string
+    | {
+          fn: ZenbaseAggregateFunction;
+          field?: string | null;
+      };
+
+export interface ZenbaseAggregateGroup {
+    group: Record<string, unknown>;
+    metrics: Record<string, unknown>;
+}
+
+export interface ZenbaseAggregateResult {
+    collection: string;
+    grouped: boolean;
+    result: Record<string, unknown> | null;
+    groups: ZenbaseAggregateGroup[];
+}
+
+export type ZenbaseBatchOperation =
+    | {
+          op: 'create';
+          collection: string;
+          data: Record<string, unknown>;
+          id?: string;
+      }
+    | {
+          op: 'update';
+          collection: string;
+          id: string;
+          data: Record<string, unknown>;
+          replace?: boolean;
+      }
+    | {
+          op: 'upsert';
+          collection: string;
+          id: string;
+          data: Record<string, unknown>;
+          replace?: boolean;
+      }
+    | {
+          op: 'delete';
+          collection: string;
+          id: string;
+      };
+
+export interface ZenbaseBatchItemResult {
+    index: number;
+    op: 'create' | 'update' | 'upsert' | 'delete';
+    collection: string;
+    id: string;
+    record: ZenbaseDocument | null;
+    deleted?: boolean;
+}
+
+export interface ZenbaseBatchResult {
+    committed: boolean;
+    count: number;
+    results: ZenbaseBatchItemResult[];
 }
 
 export interface ZenbaseCollectionSummary {
@@ -307,12 +373,17 @@ export type ZenbaseFieldType =
     | 'boolean'
     | 'object'
     | 'array'
-    | 'blob';
+    | 'blob'
+    | 'reference';
 
 export interface ZenbaseSchemaField {
     name: string;
     type: ZenbaseFieldType;
     required?: boolean;
+    /** Crée un index d'expression partiel SQLite sur ce champ (`string`, `number`, `boolean`, `reference`). */
+    indexed?: boolean;
+    /** Requis lorsque `type === 'reference'` : collection cible ou `'_users'` (`auth_users`). */
+    target_collection?: string | null;
     default?: unknown;
     description?: string | null;
 }

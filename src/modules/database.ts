@@ -3,6 +3,10 @@ import type { RealtimeModule } from './realtime.js';
 import type {
     FilterOperator,
     QueryFilter,
+    ZenbaseAggregateMetricSpec,
+    ZenbaseAggregateResult,
+    ZenbaseBatchOperation,
+    ZenbaseBatchResult,
     ZenbaseBlobValue,
     ZenbaseCollectionSchema,
     ZenbaseCollectionSummary,
@@ -167,6 +171,8 @@ export class CollectionQueryBuilder<T = Record<string, unknown>> {
     private sortDirection: 'asc' | 'desc' = 'asc';
     private limitValue?: number;
     private offsetValue?: number;
+    private expandFields: string[] = [];
+    private groupByFields: string[] = [];
 
     constructor(
         private readonly http: HttpClient,
@@ -238,6 +244,128 @@ export class CollectionQueryBuilder<T = Record<string, unknown>> {
     }
 
     /**
+     * Demande l'hydratation relationnelle (`expand`) d'un ou plusieurs champs de type `reference`
+     * (supporte jusqu'à 2 niveaux, ex: `.expand('customer_id', 'customer_id.company_id')`).
+     */
+    public expand(...fields: Array<string | string[]>): this {
+        for (const item of fields) {
+            const parts = Array.isArray(item) ? item : item.split(',');
+            for (const raw of parts) {
+                const clean = raw.trim();
+                if (clean && !this.expandFields.includes(clean)) {
+                    this.expandFields.push(clean);
+                }
+            }
+        }
+
+        return this;
+    }
+
+    /**
+     * Regroupe les résultats d'agrégation par un ou plusieurs champs JSON (max 3).
+     */
+    public groupBy(...fields: Array<string | string[]>): this {
+        for (const item of fields) {
+            const parts = Array.isArray(item) ? item : item.split(',');
+            for (const raw of parts) {
+                const clean = raw.trim();
+                if (clean && !this.groupByFields.includes(clean)) {
+                    this.groupByFields.push(clean);
+                }
+            }
+        }
+
+        return this;
+    }
+
+    /**
+     * Exécute des agrégations SQLite JSON1 (`count`, `sum`, `avg`, `min`, `max`) avec filtres et `groupBy` optionnel.
+     */
+    public async aggregate(
+        metrics: Record<string, ZenbaseAggregateMetricSpec>,
+    ): Promise<ZenbaseResponse<ZenbaseAggregateResult>> {
+        return this.http.request<ZenbaseAggregateResult>(
+            'POST',
+            `/collections/${encodeURIComponent(this.collectionName)}/aggregate`,
+            {
+                body: {
+                    metrics,
+                    where: this.filters.length > 0 ? this.filters : undefined,
+                    groupBy: this.groupByFields.length > 0 ? this.groupByFields : undefined,
+                    orderBy: this.sortField,
+                    direction: this.sortDirection,
+                    limit: this.limitValue,
+                },
+            },
+        );
+    }
+
+    /**
+     * Raccourci pour calculer la somme (`SUM`) d'un champ numérique sur les documents filtrés.
+     */
+    public async sum(field: string): Promise<ZenbaseResponse<number>> {
+        const res = await this.aggregate({ value: `sum:${field}` });
+        const raw = res.data?.result?.value;
+
+        return {
+            data: res.data ? Number(raw ?? 0) : null,
+            error: res.error,
+        };
+    }
+
+    /**
+     * Raccourci pour calculer la moyenne (`AVG`) d'un champ numérique sur les documents filtrés.
+     */
+    public async avg(field: string): Promise<ZenbaseResponse<number | null>> {
+        const res = await this.aggregate({ value: `avg:${field}` });
+        const raw = res.data?.result?.value;
+
+        return {
+            data: res.data ? (raw === null || raw === undefined ? null : Number(raw)) : null,
+            error: res.error,
+        };
+    }
+
+    /**
+     * Raccourci pour calculer la valeur minimale (`MIN`) d'un champ sur les documents filtrés.
+     */
+    public async min<V = unknown>(field: string): Promise<ZenbaseResponse<V | null>> {
+        const res = await this.aggregate({ value: `min:${field}` });
+
+        return {
+            data: res.data ? ((res.data.result?.value as V | null) ?? null) : null,
+            error: res.error,
+        };
+    }
+
+    /**
+     * Raccourci pour calculer la valeur maximale (`MAX`) d'un champ sur les documents filtrés.
+     */
+    public async max<V = unknown>(field: string): Promise<ZenbaseResponse<V | null>> {
+        const res = await this.aggregate({ value: `max:${field}` });
+
+        return {
+            data: res.data ? ((res.data.result?.value as V | null) ?? null) : null,
+            error: res.error,
+        };
+    }
+
+    private formatExpandParam(extra?: string | string[]): string | undefined {
+        const merged = [...this.expandFields];
+        if (extra) {
+            const parts = Array.isArray(extra) ? extra : extra.split(',');
+            for (const raw of parts) {
+                const clean = raw.trim();
+                if (clean && !merged.includes(clean)) {
+                    merged.push(clean);
+                }
+            }
+        }
+
+        return merged.length > 0 ? merged.join(',') : undefined;
+    }
+
+    /**
      * Exécute la requête et retourne les documents correspondants.
      * Supporte à la fois `const items = await zb.collection('...').get()`
      * et `const { data, error } = await zb.collection('...').get()`.
@@ -257,6 +385,10 @@ export class CollectionQueryBuilder<T = Record<string, unknown>> {
         }
         if (this.offsetValue !== undefined) {
             query.offset = this.offsetValue;
+        }
+        const expandParam = this.formatExpandParam();
+        if (expandParam) {
+            query.expand = expandParam;
         }
 
         const response = await this.http.request<Array<ZenbaseDocument<T>>>(
@@ -354,6 +486,7 @@ export class CollectionQueryBuilder<T = Record<string, unknown>> {
                     search: options.search,
                     orderBy: options.orderBy ?? this.sortField,
                     direction: options.direction ?? this.sortDirection,
+                    expand: this.formatExpandParam(options.expand),
                 },
             },
         );
@@ -362,10 +495,16 @@ export class CollectionQueryBuilder<T = Record<string, unknown>> {
     /**
      * Récupère un document unique par son identifiant UUID.
      */
-    public async find(id: string): Promise<ZenbaseResponse<ZenbaseDocument<T>>> {
+    public async find(
+        id: string,
+        options?: { expand?: string | string[] },
+    ): Promise<ZenbaseResponse<ZenbaseDocument<T>>> {
+        const expandParam = this.formatExpandParam(options?.expand);
+
         return this.http.request<ZenbaseDocument<T>>(
             'GET',
             `/collections/${encodeURIComponent(this.collectionName)}/records/${encodeURIComponent(id)}`,
+            expandParam ? { query: { expand: expandParam } } : undefined,
         );
     }
 
@@ -570,5 +709,26 @@ export class DatabaseModule {
             'DELETE',
             `/collections/${encodeURIComponent(name)}`,
         );
+    }
+
+    /**
+     * Exécute un lot d'opérations (`create`, `update`, `upsert`, `delete`) de façon atomique
+     * dans une seule transaction SQLite (rollback complet en cas d'erreur de schéma, référence ou règle RLS).
+     */
+    public async batch(
+        operations: ZenbaseBatchOperation[],
+    ): Promise<ZenbaseResponse<ZenbaseBatchResult>> {
+        return this.http.request<ZenbaseBatchResult>('POST', '/database/batch', {
+            body: { operations },
+        });
+    }
+
+    /**
+     * Alias explicite de `.batch(operations)` pour exécuter une transaction atomique multi-collections.
+     */
+    public async transaction(
+        operations: ZenbaseBatchOperation[],
+    ): Promise<ZenbaseResponse<ZenbaseBatchResult>> {
+        return this.batch(operations);
     }
 }
