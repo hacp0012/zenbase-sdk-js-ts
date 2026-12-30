@@ -106,6 +106,8 @@ Types supportés : `'string'`, `'number'`, `'boolean'`, `'object'`, `'array'`, `
 
 - **`type: 'reference'`** avec **`target_collection`**: crée une relation typée vers une autre collection (ex. `'customers'`) ou vers **`'_users'`** (la table `auth_users` de votre application). Zenbase vérifie automatiquement l'existence de l'UUID cible à chaque écriture (HTTP `422` en cas de référence invalide).
 - **`indexed: true`**: crée automatiquement un **index d'expression partiel SQLite** sur ce champ (`string`, `number`, `boolean`, `reference`) pour accélérer vos filtres `.where()`, tris `.orderBy()`, jointures `.expand()` et `.groupBy()`.
+- **`default` (valeur par défaut optionnelle)**: supportée sur **`string`**, **`number`** (y compris `0`), **`boolean`** (`true`/`false`), **`array`** et **`object`** (rejetée sur `blob` et `reference`, avec validation stricte du type). Appliquée automatiquement à chaque `create()` lorsque le champ est omis ou vaut `null`.
+- **Règles de nommage des champs**: uniquement lettres `a-z`, `A-Z`, chiffres `0-9` et `_` (`^[a-zA-Z0-9_]+$`, max 64 car.). Les noms système `id`, `collection`, `created_at` et `updated_at` sont réservés.
 - **`strict: true`**: rejette tout champ inconnu non déclaré dans `fields`.
 
 ```typescript

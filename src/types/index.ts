@@ -384,6 +384,7 @@ export interface ZenbaseSchemaField {
     indexed?: boolean;
     /** Requis lorsque `type === 'reference'` : collection cible ou `'_users'` (`auth_users`). */
     target_collection?: string | null;
+    /** Valeur par défaut optionnelle appliquée à l'insertion si omis/null (`string`, `number`, `boolean`, `array`, `object` uniquement). */
     default?: unknown;
     description?: string | null;
 }

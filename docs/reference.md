@@ -275,10 +275,12 @@ Instancié via `zb.collection<T>('orders')` ou `zb.database.from<T>('orders')`. 
 
 ### 3.4 Relations (`reference`), Index SQLite (`indexed`) & Hydratation (`expand`)
 
-#### Déclarer un schéma relationnel avec index SQLite
+#### Déclarer un schéma relationnel, des index SQLite & des valeurs par défaut
 
-Les champs de type `'reference'` pointent vers une autre collection (ex. `'customers'`) ou vers la table spéciale **`'_users'`** (les utilisateurs authentifiés `auth_users` de l'application).
-L'option **`indexed: true`** crée automatiquement un **index d'expression partiel SQLite** (`CREATE INDEX ... ON documents (json_extract(data, '$.champ')) WHERE collection = '...'`) pour accélérer drastiquement `.where()`, `.orderBy()`, `.expand()` et `.groupBy()`.
+- **Nommage des champs** : uniquement lettres (`a-z`, `A-Z`), chiffres (`0-9`) et `_` (`^[a-zA-Z0-9_]+$`, max 64 car.). Les noms système `id`, `collection`, `created_at` et `updated_at` sont réservés.
+- **Relations (`type: 'reference'`)** : pointent vers une autre collection (ex. `'customers'`) ou vers la table spéciale **`'_users'`** (les utilisateurs authentifiés `auth_users` de l'application).
+- **Index SQLite (`indexed: true`)** : crée automatiquement un **index d'expression partiel SQLite** (`CREATE INDEX ... ON documents (json_extract(data, '$.champ')) WHERE collection = '...'`) sur `string`, `number`, `boolean` et `reference` pour accélérer `.where()`, `.orderBy()`, `.expand()` et `.groupBy()`.
+- **Valeurs par défaut optionnelles (`default`)** : supportées sur les champs de type **`string`**, **`number`** (y compris `0`), **`boolean`** (`true` / `false`), **`array`** et **`object`** (rejetées sur `blob` et `reference` ; le type de `default` est validé strictement lors de l'enregistrement du schéma). Lors d'un `create()`, toute valeur par défaut est appliquée automatiquement si le champ est omis ou vaut `null`.
 
 ```typescript
 // Côté serveur Node.js (clé zb_sec_...)
